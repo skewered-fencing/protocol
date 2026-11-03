@@ -1,6 +1,6 @@
 # Protocol Specification
 
-This document describes the serial/bluetooth protocol for the Skewered Fencing
+This document describes the serial/wireless protocol for the Skewered Fencing
 scoring boxes as of build 414. Please note that this is the initial release of
 the protocol and changes may occur in future releases. Despite that, efforts
 will be made to keep the protocols backwards compatible when possible.
@@ -13,7 +13,7 @@ The communication protocol is described in two layers:
   their structure.
 
 - The transport layer describes encapsulation of the data packets according to
-  the specific transport mechanism (e.g. serial port, bluetooth, wifi, usb).
+  the specific transport mechanism (e.g. serial port, wireless, usb).
 
 # Data layer
 
@@ -326,14 +326,14 @@ For example, an event packet would look like:
   --       ----------------------------------------------------------
 ```
 
-## Bluetooth
+## Wireless advertisement
 
 The scoring box will advertise itself by selecting a descriptive name and
 including manufacturer-specific data under the manufacturer ID of `0x0E88`.
 
 The short name will be `SkF:#` where `#` is the configured strip id of the box
 (one or two digits, 0-99). This is intended to quickly and trivially allow
-identifying which strip a given bluetooth source is associated with.
+identifying which strip a given wireless source is associated with.
 
 Each advertisement packet will include (in the manufacturer's payload) an
 up-to-date [State data packet](#state-updates).
@@ -341,12 +341,12 @@ up-to-date [State data packet](#state-updates).
 # Rust crate
 
 `skewered-protocol` is a rust crate for encoding and decoding the Skewered
-Fencing scoring box serial/Bluetooth protocol. `no_std` compatible, zero
+Fencing scoring box serial/wireless protocol. `no_std` compatible, zero
 allocations.
 
 ```toml
 [dependencies]
-skewered-protocol = { git = "https://github.com/skewered/protocol" }
+skewered-protocol = { git = "https://github.com/skewered-fencing/protocol" }
 ```
 
 ## Usage
@@ -377,7 +377,7 @@ fn handle_packet(buf: &[u8]) {
 Enable the `serial` feature for the `Packetizer` stream parser:
 
 ```toml
-skewered-protocol = { git = "https://github.com/skewered/protocol", features = ["serial"] }
+skewered-protocol = { git = "https://github.com/skewered-fencing/protocol", features = ["serial"] }
 ```
 
 ```rust

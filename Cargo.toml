@@ -2,9 +2,9 @@
 name = "skewered-protocol"
 version = "1.1.0"
 edition = "2024"
-description = "Encoder/decoder for the Skewered Fencing scoring box serial/Bluetooth protocol"
+description = "Encoder/decoder for the Skewered Fencing scoring box serial/wireless protocol"
 license = "MIT"
-repository = "https://github.com/skewered/protocol"
+repository = "https://github.com/skewered-fencing/protocol"
 
 [features]
 default = []
