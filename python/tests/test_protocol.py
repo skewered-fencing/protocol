@@ -186,6 +186,19 @@ class TestState:
         assert s.strip.right.fault is True
         assert encode_state_data(s) == data
 
+    def test_config_flags(self):
+        state = State(
+            sleeping=True,
+            lockout_started=True,
+            live_video_view=True,
+            reviewing=True,
+            bout_review=True,
+            wireless_enabled=True,
+        )
+        encoded = encode_state_data(state)
+        assert encoded[0] == 0b0011_1111
+        assert decode_state_data(encoded) == state
+
     def test_hide_extra_hits_flag(self):
         state = State(
             clock=Clock(remaining_ms=180_000),

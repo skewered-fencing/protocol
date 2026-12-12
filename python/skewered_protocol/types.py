@@ -167,6 +167,12 @@ class State:
     lockout_started: bool = False
     live_video_view: bool = False
     reviewing: bool = False
+    # Video-replay bout review: the box forwards its remote-control inputs to
+    # an external video replay system instead of acting on them.
+    bout_review: bool = False
+    # The box's wireless setting is on. With a non-connectable advertisement,
+    # True means every connection slot is in use; False means wireless is off.
+    wireless_enabled: bool = False
 
     # Match info (byte 1)
     weapon: Weapon = Weapon.SABRE

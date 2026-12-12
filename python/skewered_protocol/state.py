@@ -76,6 +76,8 @@ def decode_state_data(data: bytes | bytearray) -> State:
     lockout_started = _is_bit_set(data[0], 1)
     live_video_view = _is_bit_set(data[0], 2)
     reviewing = _is_bit_set(data[0], 3)
+    bout_review = _is_bit_set(data[0], 4)
+    wireless_enabled = _is_bit_set(data[0], 5)
 
     # Byte 1: match info
     priority_bits = data[1] >> 6
@@ -173,6 +175,8 @@ def decode_state_data(data: bytes | bytearray) -> State:
         lockout_started=lockout_started,
         live_video_view=live_video_view,
         reviewing=reviewing,
+        bout_review=bout_review,
+        wireless_enabled=wireless_enabled,
         weapon=weapon,
         priority=priority,
         period=period,
@@ -198,6 +202,8 @@ def encode_state_data(state: State) -> bytes:
         | _bit_if(state.lockout_started, 1)
         | _bit_if(state.live_video_view, 2)
         | _bit_if(state.reviewing, 3)
+        | _bit_if(state.bout_review, 4)
+        | _bit_if(state.wireless_enabled, 5)
     )
 
     # Byte 1: match info
