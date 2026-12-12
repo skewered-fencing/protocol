@@ -9,6 +9,7 @@ from skewered_protocol import (
     wrap_state_packet,
     STATE_PACKET_TYPE, EVENT_PACKET_TYPE, PACKET_TERMINATOR,
     STATE_DATA_LEN, EVENT_DATA_LEN, STATE_PACKET_LEN, EVENT_PACKET_LEN,
+    POOL_PERIOD,
 )
 
 
@@ -185,18 +186,31 @@ class TestState:
         assert s.strip.right.fault is True
         assert encode_state_data(s) == data
 
+    def test_config_flags(self):
+        state = State(
+            sleeping=True,
+            lockout_started=True,
+            live_video_view=True,
+            reviewing=True,
+            bout_review=True,
+            wireless_enabled=True,
+        )
+        encoded = encode_state_data(state)
+        assert encoded[0] == 0b0011_1111
+        assert decode_state_data(encoded) == state
+
     def test_hide_extra_hits_flag(self):
         state = State(
             clock=Clock(remaining_ms=180_000),
             hide_extra_hits=True,
             left_light=LatchedLight.late(250),
-            right_light=LatchedLight.whipover(50),
+            right_light=LatchedLight.short_hit(50),
         )
         encoded = encode_state_data(state)
         decoded = decode_state_data(encoded)
         assert decoded.hide_extra_hits is True
         assert decoded.left_light == LatchedLight.late(250)
-        assert decoded.right_light == LatchedLight.whipover(50)
+        assert decoded.right_light == LatchedLight.short_hit(50)
 
         state.hide_extra_hits = False
         encoded = encode_state_data(state)
@@ -224,6 +238,22 @@ class TestState:
         assert decoded.clock.expired is True
         assert decoded.clock.on_break is True
 
+    def test_pool_period_roundtrip(self):
+        state = State(weapon=Weapon.EPEE, period=POOL_PERIOD)
+        encoded = encode_state_data(state)
+        assert encoded[1] == 0x1F  # epee, period nibble all ones
+        assert decode_state_data(encoded) == state
+
+    def test_period_is_masked_to_its_nibble(self):
+        # An out-of-range period must not corrupt the weapon/priority bits.
+        state = State(weapon=Weapon.EPEE, priority=Priority.LEFT, period=0x7A)
+        encoded = encode_state_data(state)
+        assert encoded[1] == 0b01_01_1010
+        decoded = decode_state_data(encoded)
+        assert decoded.weapon == Weapon.EPEE
+        assert decoded.priority == Priority.LEFT
+        assert decoded.period == 0xA
+
     def test_invalid_period_zero(self):
         data = bytearray(13)
         data[1] = 0x00  # period = 0
@@ -247,8 +277,8 @@ class TestState:
             (LatchedLight.off(), LatchedLight.off()),
             (LatchedLight.valid(0), LatchedLight.valid(999)),
             (LatchedLight.nonvalid(500), LatchedLight.late(100)),
-            (LatchedLight.whipover(15), LatchedLight.nonvalid(0)),
-            (LatchedLight.late(713), LatchedLight.whipover(417)),
+            (LatchedLight.short_hit(15), LatchedLight.nonvalid(0)),
+            (LatchedLight.late(713), LatchedLight.short_hit(417)),
         ]
         for left, right in variants:
             state = State(

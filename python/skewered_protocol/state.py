@@ -43,7 +43,7 @@ def _decode_latched_light(flags: int, time: int) -> LatchedLight:
     elif flags == 2:
         return LatchedLight.nonvalid(time)
     elif flags == 3:
-        return LatchedLight.whipover(time)
+        return LatchedLight.short_hit(time)
     elif flags == 4:
         return LatchedLight.late(time)
     else:
@@ -59,7 +59,7 @@ def _encode_latched_light(light: LatchedLight) -> tuple[int, int]:
         return (1, t)
     elif kind == "nonvalid":
         return (2, t)
-    elif kind == "whipover":
+    elif kind == "short_hit":
         return (3, t)
     elif kind == "late":
         return (4, t)
@@ -76,6 +76,8 @@ def decode_state_data(data: bytes | bytearray) -> State:
     lockout_started = _is_bit_set(data[0], 1)
     live_video_view = _is_bit_set(data[0], 2)
     reviewing = _is_bit_set(data[0], 3)
+    bout_review = _is_bit_set(data[0], 4)
+    wireless_enabled = _is_bit_set(data[0], 5)
 
     # Byte 1: match info
     priority_bits = data[1] >> 6
@@ -173,6 +175,8 @@ def decode_state_data(data: bytes | bytearray) -> State:
         lockout_started=lockout_started,
         live_video_view=live_video_view,
         reviewing=reviewing,
+        bout_review=bout_review,
+        wireless_enabled=wireless_enabled,
         weapon=weapon,
         priority=priority,
         period=period,
@@ -198,6 +202,8 @@ def encode_state_data(state: State) -> bytes:
         | _bit_if(state.lockout_started, 1)
         | _bit_if(state.live_video_view, 2)
         | _bit_if(state.reviewing, 3)
+        | _bit_if(state.bout_review, 4)
+        | _bit_if(state.wireless_enabled, 5)
     )
 
     # Byte 1: match info
@@ -211,7 +217,9 @@ def encode_state_data(state: State) -> bytes:
         Weapon.EPEE: 0b01,
         Weapon.FOIL: 0b10,
     }[state.weapon]
-    data[1] = (priority_bits << 6) | (weapon_bits << 4) | state.period
+    # The period is masked to its 4-bit field: an out-of-range value must
+    # never bleed into the weapon and priority bits and corrupt the packet.
+    data[1] = (priority_bits << 6) | (weapon_bits << 4) | (state.period & 0x0F)
 
     # Bytes 2-4: clock info
     ms = state.clock.remaining_ms

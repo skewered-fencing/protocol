@@ -1,6 +1,15 @@
 use crate::error::DecodeError;
 use crate::types::*;
 
+/// Period value marking a pool bout ("P" on the box): a single 3-minute
+/// period with no break, no period counter, and non-combativity (passivity)
+/// disabled, per FIE t.124 which applies non-combativity only to direct
+/// elimination and team matches. Consumers should render it as "P"; older
+/// consumers that predate it render the raw nibble as "15", which is
+/// harmless. The value is the top of the 4-bit period field so ordinary
+/// period numbers (1-9) never collide with it.
+pub const POOL_PERIOD: u8 = 15;
+
 /// Full decoded state from a 13-byte state data packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
@@ -9,10 +18,22 @@ pub struct State {
     pub lockout_started: bool,
     pub live_video_view: bool,
     pub reviewing: bool,
+    /// Video-replay bout review is active: the box is dedicated to driving an
+    /// external video replay system and forwards its remote-control inputs as
+    /// menu-key events rather than acting on them.
+    pub bout_review: bool,
+    /// The box's wireless setting is on, so it accepts wireless connections
+    /// when it has a free connection slot. Combined with whether the box's
+    /// advertisement is connectable, this tells a client why it cannot
+    /// connect: with the setting on, a non-connectable box is full; with it
+    /// off, the box accepts no connections at all.
+    pub wireless_enabled: bool,
 
     // Match info (byte 1)
     pub weapon: Weapon,
     pub priority: Priority,
+    /// 1-based period number (1-9), or [`POOL_PERIOD`] for a pool bout that
+    /// has no numbered periods. Never 0 on the wire.
     pub period: u8,
 
     // Clock info (bytes 2-4)
@@ -57,6 +78,8 @@ impl Default for State {
             lockout_started: false,
             live_video_view: false,
             reviewing: false,
+            bout_review: false,
+            wireless_enabled: false,
             weapon: Weapon::Sabre,
             priority: Priority::None,
             period: 1,
@@ -90,6 +113,8 @@ pub fn decode_state_data(data: &[u8; 13]) -> Result<State, DecodeError> {
     s.lockout_started = is_bit_set(data[0], 1);
     s.live_video_view = is_bit_set(data[0], 2);
     s.reviewing = is_bit_set(data[0], 3);
+    s.bout_review = is_bit_set(data[0], 4);
+    s.wireless_enabled = is_bit_set(data[0], 5);
 
     // Byte 1: match info
     let priority_bits = data[1] >> 6;
@@ -168,7 +193,9 @@ pub fn encode_state_data(state: &State) -> [u8; 13] {
     data[0] = bit_if(state.sleeping, 0)
         | bit_if(state.lockout_started, 1)
         | bit_if(state.live_video_view, 2)
-        | bit_if(state.reviewing, 3);
+        | bit_if(state.reviewing, 3)
+        | bit_if(state.bout_review, 4)
+        | bit_if(state.wireless_enabled, 5);
 
     // Byte 1: match info
     let priority_bits = match state.priority {
@@ -181,7 +208,9 @@ pub fn encode_state_data(state: &State) -> [u8; 13] {
         Weapon::Epee => 0b01,
         Weapon::Foil => 0b10,
     };
-    data[1] = (priority_bits << 6) | (weapon_bits << 4) | state.period;
+    // The period is masked to its 4-bit field: an out-of-range value must
+    // never bleed into the weapon and priority bits and corrupt the packet.
+    data[1] = (priority_bits << 6) | (weapon_bits << 4) | (state.period & 0x0F);
 
     // Bytes 2-4: clock info
     let ms = state.clock.remaining.as_millis();
@@ -311,7 +340,7 @@ fn decode_latched_light(flags: u8, time: u16) -> Result<LatchedLight, DecodeErro
         0 => Ok(LatchedLight::Off),
         1 => Ok(LatchedLight::Valid(ms)),
         2 => Ok(LatchedLight::NonValid(ms)),
-        3 => Ok(LatchedLight::Whipover(ms)),
+        3 => Ok(LatchedLight::ShortHit(ms)),
         4 => Ok(LatchedLight::Late(ms)),
         _ => Err(DecodeError::InvalidLatchedLight),
     }
@@ -322,7 +351,7 @@ fn encode_latched_light(light: &LatchedLight) -> (u8, u16) {
         LatchedLight::Off => (0, 0),
         LatchedLight::Valid(t) => (1, t.as_millis() as u16),
         LatchedLight::NonValid(t) => (2, t.as_millis() as u16),
-        LatchedLight::Whipover(t) => (3, t.as_millis() as u16),
+        LatchedLight::ShortHit(t) => (3, t.as_millis() as u16),
         LatchedLight::Late(t) => (4, t.as_millis() as u16),
     }
 }
@@ -372,6 +401,24 @@ mod tests {
                 0x00, // cards
             ]
         );
+        let decoded = decode_state_data(&encoded).unwrap();
+        assert_eq!(state, decoded);
+    }
+
+    #[test]
+    fn config_flags_roundtrip() {
+        let state = State {
+            period: 1,
+            sleeping: true,
+            lockout_started: true,
+            live_video_view: true,
+            reviewing: true,
+            bout_review: true,
+            wireless_enabled: true,
+            ..State::default()
+        };
+        let encoded = encode_state_data(&state);
+        assert_eq!(encoded[0], 0b0011_1111);
         let decoded = decode_state_data(&encoded).unwrap();
         assert_eq!(state, decoded);
     }
@@ -529,14 +576,14 @@ mod tests {
             },
             hide_extra_hits: true,
             left_light: LatchedLight::Late(Millis(250)),
-            right_light: LatchedLight::Whipover(Millis(50)),
+            right_light: LatchedLight::ShortHit(Millis(50)),
             ..State::default()
         };
         let encoded = encode_state_data(&state);
         let decoded = decode_state_data(&encoded).unwrap();
         assert_eq!(decoded.hide_extra_hits, true);
         assert_eq!(decoded.left_light, LatchedLight::Late(Millis(250)));
-        assert_eq!(decoded.right_light, LatchedLight::Whipover(Millis(50)));
+        assert_eq!(decoded.right_light, LatchedLight::ShortHit(Millis(50)));
 
         state.hide_extra_hits = false;
         let encoded = encode_state_data(&state);
@@ -658,6 +705,35 @@ mod tests {
     }
 
     #[test]
+    fn pool_period_roundtrip() {
+        let state = State {
+            weapon: Weapon::Epee,
+            period: POOL_PERIOD,
+            ..State::default()
+        };
+        let encoded = encode_state_data(&state);
+        assert_eq!(encoded[1], 0x1F, "epee, period nibble all ones");
+        assert_eq!(decode_state_data(&encoded).unwrap(), state);
+    }
+
+    #[test]
+    fn period_is_masked_to_its_nibble() {
+        // An out-of-range period must not corrupt the weapon/priority bits.
+        let state = State {
+            weapon: Weapon::Epee,
+            priority: Priority::Left,
+            period: 0x7A,
+            ..State::default()
+        };
+        let encoded = encode_state_data(&state);
+        assert_eq!(encoded[1], 0b01_01_1010);
+        let decoded = decode_state_data(&encoded).unwrap();
+        assert_eq!(decoded.weapon, Weapon::Epee);
+        assert_eq!(decoded.priority, Priority::Left);
+        assert_eq!(decoded.period, 0xA);
+    }
+
+    #[test]
     fn invalid_period_zero() {
         let mut data = [0u8; 13];
         data[1] = 0x00;
@@ -691,12 +767,12 @@ mod tests {
                 LatchedLight::Late(Millis(100)),
             ),
             (
-                LatchedLight::Whipover(Millis(15)),
+                LatchedLight::ShortHit(Millis(15)),
                 LatchedLight::NonValid(Millis(0)),
             ),
             (
                 LatchedLight::Late(Millis(713)),
-                LatchedLight::Whipover(Millis(417)),
+                LatchedLight::ShortHit(Millis(417)),
             ),
         ];
         for (left, right) in variants {

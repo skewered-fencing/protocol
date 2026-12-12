@@ -15,6 +15,22 @@ pub enum Event {
     /// already being shown. The show-vs-advance decision is made by the
     /// receiver (it is time-sensitive), so this event carries no argument.
     NextWeapon,
+    /// Emulates a keypress of the physical IR remote. The receiver feeds the
+    /// key through its normal IR pipeline, so the press behaves exactly like
+    /// the paired remote's button — including mode-dependent routing (config
+    /// menu navigation, numeric time entry) and guards (operations blocked
+    /// while the clock runs).
+    RemoteKey(RemoteKey),
+    /// The sender is in its firmware-update mode and consents to its
+    /// receivers entering theirs: a scoring box sends it to its repeaters
+    /// while it waits for an update, so the companion app can update the
+    /// repeaters without anyone reaching their menus. Both of its data bytes
+    /// are fixed: [`UPDATE_MODE_MAGIC`], then its complement in place of the
+    /// dropped count (always reported as 0), and decoding checks both, so a
+    /// corrupted packet is very unlikely to decode as this event. Receivers
+    /// should still act only on several of these in a row, since acting on
+    /// one costs a display.
+    UpdateMode,
 
     ClearScores,
     ScoreUp(Side),
@@ -36,6 +52,10 @@ pub enum Event {
     Func,
     ToucheOccurred,
 }
+
+/// The extra-data byte of [`Event::UpdateMode`]; its third byte is the
+/// complement, `!UPDATE_MODE_MAGIC`. Any other values fail to decode.
+pub const UPDATE_MODE_MAGIC: u8 = 0xD5;
 
 /// A decoded event packet: the event plus the dropped count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +89,17 @@ pub fn decode_event_data(data: &[u8; 3]) -> Result<EventPacket, DecodeError> {
         0x05 => Event::SetRemoteAddr(data[1]),
         0x06 => Event::RemoteBatteryLevel(data[1]),
         0x07 => Event::NextWeapon,
+        0x08 => {
+            Event::RemoteKey(RemoteKey::from_code(data[1]).ok_or(DecodeError::InvalidEventData)?)
+        }
+        0x09 if data[1] == UPDATE_MODE_MAGIC && data[2] == !UPDATE_MODE_MAGIC => {
+            // The third byte is the magic's complement, not a dropped count.
+            return Ok(EventPacket {
+                event: Event::UpdateMode,
+                dropped_count: 0,
+            });
+        }
+        0x09 => return Err(DecodeError::InvalidEventData),
 
         0x10 => Event::ClearScores,
         0x11 => Event::ScoreUp(decode_side(data[1])?),
@@ -104,7 +135,10 @@ pub fn encode_event_data(event: &Event, dropped_count: u8) -> [u8; 3] {
     let mut data = [0u8; 3];
     data[0] = encode_event_id(event);
     data[1] = encode_event_extra(event);
-    data[2] = dropped_count;
+    data[2] = match event {
+        Event::UpdateMode => !UPDATE_MODE_MAGIC,
+        _ => dropped_count,
+    };
     data
 }
 
@@ -117,6 +151,8 @@ fn encode_event_id(event: &Event) -> u8 {
         Event::SetRemoteAddr(_) => 0x05,
         Event::RemoteBatteryLevel(_) => 0x06,
         Event::NextWeapon => 0x07,
+        Event::RemoteKey(_) => 0x08,
+        Event::UpdateMode => 0x09,
 
         Event::ClearScores => 0x10,
         Event::ScoreUp(_) => 0x11,
@@ -159,6 +195,8 @@ fn encode_event_extra(event: &Event) -> u8 {
         },
         Event::SetRemoteAddr(id) => *id,
         Event::RemoteBatteryLevel(v) => *v,
+        Event::RemoteKey(key) => key.code(),
+        Event::UpdateMode => UPDATE_MODE_MAGIC,
         Event::ScoreUp(side) => encode_side(side),
         Event::ScoreDown(side) => encode_side(side),
         Event::CycleCard(side) => encode_side(side),
@@ -234,6 +272,7 @@ mod tests {
             Event::SetRemoteAddr(42),
             Event::RemoteBatteryLevel(85),
             Event::NextWeapon,
+            Event::UpdateMode,
             Event::ClearScores,
             Event::ScoreUp(Side::Left),
             Event::ScoreUp(Side::Right),
@@ -260,6 +299,48 @@ mod tests {
             let data = encode_event_data(&event, 0);
             let decoded = decode_event_data(&data).unwrap();
             assert_eq!(decoded.event, event, "roundtrip failed for {:?}", event);
+        }
+    }
+
+    #[test]
+    fn remote_key_roundtrip() {
+        for key in RemoteKey::ALL {
+            let event = Event::RemoteKey(key);
+            let data = encode_event_data(&event, 0);
+            assert_eq!(data, [0x08, key.code(), 0]);
+            let decoded = decode_event_data(&data).unwrap();
+            assert_eq!(decoded.event, event, "roundtrip failed for {:?}", key);
+        }
+    }
+
+    #[test]
+    fn update_mode_requires_magic() {
+        // The dropped count can't be sent: its byte is the second magic.
+        let data = encode_event_data(&Event::UpdateMode, 7);
+        assert_eq!(data, [0x09, 0xD5, 0x2A]);
+        let decoded = decode_event_data(&data).unwrap();
+        assert_eq!(
+            (decoded.event, decoded.dropped_count),
+            (Event::UpdateMode, 0)
+        );
+        for wrong in [[0x09, 0xD4, 0x2A], [0x09, 0xD5, 0x00], [0x09, 0x00, 0x00]] {
+            assert_eq!(
+                decode_event_data(&wrong),
+                Err(DecodeError::InvalidEventData),
+                "{wrong:02x?} should not decode"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_key_rejects_non_button_codes() {
+        for code in [0u8, 1, 130, 255] {
+            let data = [0x08, code, 0x00];
+            assert_eq!(
+                decode_event_data(&data),
+                Err(DecodeError::InvalidEventData),
+                "code {code} should not decode"
+            );
         }
     }
 

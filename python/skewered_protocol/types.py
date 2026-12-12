@@ -120,12 +120,13 @@ class Clock:
 class LatchedLight:
     """Latched light state for one fencer.
 
-    kind: "off", "valid", "nonvalid", "whipover", "late"
+    kind: "off", "valid", "nonvalid", "short_hit", "late"
     timing_ms: milliseconds, meaning depends on kind:
       - off: always 0
       - valid: time since the hit occurred (capped at 999ms on wire)
       - nonvalid: time since the hit occurred (capped at 999ms on wire)
-      - whipover: duration of the short/whipover contact
+      - short_hit: duration of a hit too short to register (sabre whipover,
+        foil hit under 14ms, epee hit under 2ms)
       - late: time of the hit since lockout started
     """
     kind: str = "off"
@@ -144,12 +145,19 @@ class LatchedLight:
         return cls(kind="nonvalid", timing_ms=ms)
 
     @classmethod
-    def whipover(cls, ms: int) -> LatchedLight:
-        return cls(kind="whipover", timing_ms=ms)
+    def short_hit(cls, ms: int) -> LatchedLight:
+        return cls(kind="short_hit", timing_ms=ms)
 
     @classmethod
     def late(cls, ms: int) -> LatchedLight:
         return cls(kind="late", timing_ms=ms)
+
+
+# Period value marking a pool bout ("P" on the box): a single 3-minute period
+# with no break, no period counter, and non-combativity (passivity) disabled.
+# Consumers should render it as "P"; it is the top of the 4-bit period field so
+# ordinary period numbers (1-9) never collide with it.
+POOL_PERIOD = 15
 
 
 @dataclass(slots=True)
@@ -159,10 +167,17 @@ class State:
     lockout_started: bool = False
     live_video_view: bool = False
     reviewing: bool = False
+    # Video-replay bout review: the box forwards its remote-control inputs to
+    # an external video replay system instead of acting on them.
+    bout_review: bool = False
+    # The box's wireless setting is on. With a non-connectable advertisement,
+    # True means every connection slot is in use; False means wireless is off.
+    wireless_enabled: bool = False
 
     # Match info (byte 1)
     weapon: Weapon = Weapon.SABRE
     priority: Priority = Priority.NONE
+    # 1-based period number (1-9), or POOL_PERIOD for a pool bout.
     period: int = 1
 
     # Clock info (bytes 2-4)
