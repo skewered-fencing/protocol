@@ -1,9 +1,9 @@
 # Protocol Specification
 
 This document describes the serial/wireless protocol for the Skewered Fencing
-scoring boxes as of build 414. Please note that this is the initial release of
-the protocol and changes may occur in future releases. Despite that, efforts
-will be made to keep the protocols backwards compatible when possible.
+scoring boxes as of build 731. The protocol may change in future releases, but
+changes are made to stay backwards compatible where possible: new fields use
+bits that older firmware always sends as 0, and new events use new IDs.
 
 # Overview
 
@@ -40,7 +40,7 @@ State update packets consist of 13 data bytes:
   --   ----
   05     1 byte raw strip input state
   06     1 byte basic lights
-  07     3 byte special light info (usually all 0s)
+  07     3 byte hit timing values
   --   ----
   10     2 byte fencer score data
   12     1 byte fencer penalty cards
@@ -57,7 +57,8 @@ State update packets consist of 13 data bytes:
   Subsequent bits are zero until defined flags below as the low bits:
   W = wireless connections are enabled on the box (see below)
   B = bout review: the box is dedicated to driving an external video replay
-      system and forwards its remote-control inputs instead of acting on them
+      system and forwards its remote-control inputs instead of acting on them.
+      Reserved for a future mode; released firmware always sends 0.
   R = reviewing last touch, may also be used to indicate video replay review
   P = live preview is on for any video replay system.
   L = Lockout has started. This will stay on until touch resets.
@@ -79,9 +80,10 @@ State update packets consist of 13 data bytes:
   | no                        | 1   | all connection slots are in use      |
   | no                        | 0   | wireless connections are turned off  |
 
-  Firmware that predates this flag always sends `W = 0`, so a client cannot
-  tell an older, full box from one with wireless turned off. Phrasing that
-  covers both, such as "not accepting connections", avoids misleading users.
+  Builds up to and including 731 predate this flag and always send `W = 0`.
+  A client therefore cannot tell an older, full box from one with wireless
+  turned off; phrasing that covers both, such as "not accepting connections",
+  avoids misleading users.
 
 - **match info** <br>
   This byte encodes informatino about the current match configuration:
@@ -139,9 +141,9 @@ State update packets consist of 13 data bytes:
 
   ```
   bit 7: always 0
-  bit 6: hide_extra_hits flag (1 = hide late/whipover from display, 0 = show all)
-  left: 3 bits: 0 = off, 1 = valid, 2 = nonvalid, 3 = short/whipover, 4 = late, 5+ = reserved
-  right: 3 bits: 0 = off, 1 = valid, 2 = nonvalid, 3 = short/whipover, 4 = late, 5+ = reserved
+  bit 6: hide_extra_hits flag (1 = hide late/short hits from display, 0 = show all)
+  left: 3 bits: 0 = off, 1 = valid, 2 = nonvalid, 3 = short hit, 4 = late, 5+ = reserved
+  right: 3 bits: 0 = off, 1 = valid, 2 = nonvalid, 3 = short hit, 4 = late, 5+ = reserved
 
   E.g.:  | 0H LLL RRR |
   ```
@@ -150,15 +152,23 @@ State update packets consist of 13 data bytes:
   show additional hit timing and allows repeater displays to respect that
   setting.
 
-- **extra timing values** <br>
-  These 3 bytes are the timing values of late hits or short/whipover values on
-  the box. The left and right sides are both allocated up a 10 bit value for
-  additional timing information. The interpretation of this value depends on the
+  A short hit is a contact that ended before it lasted long enough to score:
+  a sabre whipover, or a foil or épée contact shorter than the weapon's minimum
+  contact time (14ms in foil, 2ms in épée).
+
+  Values 5 and above are reserved, but a decoder that receives one rejects the
+  whole state packet, so they cannot be introduced without breaking existing
+  clients.
+
+- **hit timing values** <br>
+  These 3 bytes carry timing for each side's latched light. The left and right
+  sides are each allocated a 10 bit value for additional timing information.
+  The interpretation of this value depends on the
   type of latched hit:
   - **0 (off)**: No additional timing information, the value is always 0.
   - **1 (valid)**: Milliseconds since the hit occurred.
   - **2 (nonvalid)**: Milliseconds since the hit occurred.
-  - **3 (short hit/whipover)**: Duration of the short hit / whipover hit in milliseconds.
+  - **3 (short hit)**: Duration of the short contact in milliseconds.
   - **4 (late hit)**: Time of the hit in milliseconds since the lockout started.
     <br>(For example, value of 183 in sabre indicates a hit that occurs 183ms
     after the opponents touch, which is 13ms late.)
@@ -167,6 +177,12 @@ State update packets consist of 13 data bytes:
   exceeds that, the encoded value is capped at 999.
 
   The values for valid and nonvalid allow clients to synchronize hit timing.
+  Both sides' values in one packet are measured from the same instant, so when
+  both lights are on and neither value is capped, the difference between them
+  is the time between the two hits. Compute it from a single packet: values
+  taken from different packets include transport delay. Firmware from before
+  March 2025 sends 0 for valid and nonvalid hits, so treat two zeros as
+  unknown timing rather than simultaneous hits.
 
   The structure of these 3 bytes is:
 
@@ -246,7 +262,11 @@ Event data packets consist of 3 data bytes:
 
 The dropped notification count should always be 0. If it is non-zero, it
 means that notifications could not be sent to the client fast enough and some
-notifications have been lost.
+notifications have been lost. (The UpdateMode event below reuses this byte as
+part of its fixed payload.)
+
+A decoder should ignore packets with an unknown event ID rather than treat
+them as an error on the connection, since newer firmware may add events.
 
 ### Event IDs
 
@@ -278,6 +298,25 @@ notifications have been lost.
     weapon if it is idle, or advances to the next weapon if the weapon is
     already being shown. The show-vs-advance decision is time-sensitive and is
     made by the receiver, so this event carries no extra data.
+  - `0x08`: RemoteKey(code)
+    <br> Emulates pressing one button on the IR handheld remote: the receiver
+    handles it exactly as if it came from the remote, including whatever that
+    button does in the current mode (menus, time entry, and so on). The next
+    byte is the button's remote code:
+
+    | Button | Code | Button | Code | Button | Code |
+    | --- | --- | --- | --- | --- | --- |
+    | Left score up | 68 | Time start/stop | 69 | Priority | 72 |
+    | Left card | 7 | Time 1-min pause | 71 | Timeline back | 70 |
+    | Left P-card | 17 | Time adjust up | 90 | Undo | 73 |
+    | Left score down | 22 | Time adjust down | 8 | Next weapon | 25 |
+    | Right score up | 67 | Time set | 21 | Timeline forward | 64 |
+    | Right card | 9 | Time set custom | 31 | Func | 74 |
+    | Right P-card | 19 | Period up | 102 | Configure | 100 |
+    | Right score down | 13 | Period down | 103 | Sleep | 101 |
+    | Clear | 28 | | | | |
+
+    Other codes are invalid.
   - `0x09`: UpdateMode
     <br> The sender is in its firmware-update mode, and its receivers may
     enter theirs: a scoring box sends this to its repeaters while it waits for
@@ -363,6 +402,12 @@ identifying which strip a given wireless source is associated with.
 
 Each advertisement packet will include (in the manufacturer's payload) an
 up-to-date [State data packet](#state-updates).
+
+The box keeps advertising whether or not it accepts connections. The
+advertisement is connectable only while the box's wireless setting is on and
+it has a free connection slot; see the `W` config flag for telling the other
+cases apart. While the box is waiting for a firmware update it advertises the
+same name but no state data.
 
 # Rust crate
 
