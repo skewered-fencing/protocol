@@ -22,6 +22,12 @@ pub struct State {
     /// external video replay system and forwards its remote-control inputs as
     /// menu-key events rather than acting on them.
     pub bout_review: bool,
+    /// The box's wireless setting is on, so it accepts wireless connections
+    /// when it has a free connection slot. Combined with whether the box's
+    /// advertisement is connectable, this tells a client why it cannot
+    /// connect: with the setting on, a non-connectable box is full; with it
+    /// off, the box accepts no connections at all.
+    pub wireless_enabled: bool,
 
     // Match info (byte 1)
     pub weapon: Weapon,
@@ -73,6 +79,7 @@ impl Default for State {
             live_video_view: false,
             reviewing: false,
             bout_review: false,
+            wireless_enabled: false,
             weapon: Weapon::Sabre,
             priority: Priority::None,
             period: 1,
@@ -107,6 +114,7 @@ pub fn decode_state_data(data: &[u8; 13]) -> Result<State, DecodeError> {
     s.live_video_view = is_bit_set(data[0], 2);
     s.reviewing = is_bit_set(data[0], 3);
     s.bout_review = is_bit_set(data[0], 4);
+    s.wireless_enabled = is_bit_set(data[0], 5);
 
     // Byte 1: match info
     let priority_bits = data[1] >> 6;
@@ -186,7 +194,8 @@ pub fn encode_state_data(state: &State) -> [u8; 13] {
         | bit_if(state.lockout_started, 1)
         | bit_if(state.live_video_view, 2)
         | bit_if(state.reviewing, 3)
-        | bit_if(state.bout_review, 4);
+        | bit_if(state.bout_review, 4)
+        | bit_if(state.wireless_enabled, 5);
 
     // Byte 1: match info
     let priority_bits = match state.priority {
@@ -405,10 +414,11 @@ mod tests {
             live_video_view: true,
             reviewing: true,
             bout_review: true,
+            wireless_enabled: true,
             ..State::default()
         };
         let encoded = encode_state_data(&state);
-        assert_eq!(encoded[0], 0b0001_1111);
+        assert_eq!(encoded[0], 0b0011_1111);
         let decoded = decode_state_data(&encoded).unwrap();
         assert_eq!(state, decoded);
     }

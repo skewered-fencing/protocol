@@ -55,14 +55,33 @@ State update packets consist of 13 data bytes:
   ```
   High bit is always 0
   Subsequent bits are zero until defined flags below as the low bits:
+  W = wireless connections are enabled on the box (see below)
+  B = bout review: the box is dedicated to driving an external video replay
+      system and forwards its remote-control inputs instead of acting on them
   R = reviewing last touch, may also be used to indicate video replay review
   P = live preview is on for any video replay system.
   L = Lockout has started. This will stay on until touch resets.
   S = sleep mode enabled
   (^- lowest bit)
 
-  E.g. | 0000 RPLS |
+  E.g. | 00WB RPLS |
   ```
+
+  The `W` flag reflects the box's wireless setting. A box with wireless on
+  accepts a limited number of simultaneous wireless connections, and stops
+  advertising as connectable once they are all in use; with wireless off it
+  still advertises its state but never accepts connections. A client that
+  sees a non-connectable advertisement can use `W` to tell the two apart:
+
+  | Connectable advertisement | `W` | Meaning                              |
+  | ------------------------- | --- | ------------------------------------ |
+  | yes                       | 1   | accepting connections                |
+  | no                        | 1   | all connection slots are in use      |
+  | no                        | 0   | wireless connections are turned off  |
+
+  Firmware that predates this flag always sends `W = 0`, so a client cannot
+  tell an older, full box from one with wireless turned off. Phrasing that
+  covers both, such as "not accepting connections", avoids misleading users.
 
 - **match info** <br>
   This byte encodes informatino about the current match configuration:
