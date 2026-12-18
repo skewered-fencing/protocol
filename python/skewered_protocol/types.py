@@ -306,6 +306,10 @@ class Event:
     def touche_occurred(cls) -> Event:
         return cls(kind="touche_occurred")
 
+    @classmethod
+    def rearm(cls) -> Event:
+        return cls(kind="rearm")
+
 
 @dataclass(slots=True)
 class EventPacket:

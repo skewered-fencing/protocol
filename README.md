@@ -353,6 +353,14 @@ them as an error on the connection, since newer firmware may add events.
   - `0x32`: ReviewTimelineFwd
   - `0x33`: Func
   - `0x34`: ToucheOccurred
+  - `0x35`: Rearm
+    <br> A request to clear the latched hit lights now instead of waiting out
+    the re-arm time. A scoring box sends it when the referee re-arms from the
+    remote, and accepts it as a command. It is a request, not a result: the
+    box ignores it while there is no hit light to clear or the touch is still
+    settling (until shortly after the lockout ends), so watch the lights in
+    the state packet to see whether the box re-armed. The scores and the clock
+    are not affected.
 
 # Transport Layers
 

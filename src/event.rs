@@ -51,6 +51,14 @@ pub enum Event {
     ReviewTimelineFwd,
     Func,
     ToucheOccurred,
+    /// A request to re-arm: clear the latched hit lights now instead of
+    /// waiting out the re-arm time. A scoring box sends it when the referee
+    /// re-arms from the remote, and accepts it as a command. It is a request,
+    /// not a result: the box ignores it while there is no hit light to clear
+    /// or the touch is still settling (until shortly after the lockout ends),
+    /// so the lights in the state packet say whether the box re-armed. The
+    /// scores and the clock are never affected.
+    Rearm,
 }
 
 /// The extra-data byte of [`Event::UpdateMode`]; its third byte is the
@@ -120,6 +128,7 @@ pub fn decode_event_data(data: &[u8; 3]) -> Result<EventPacket, DecodeError> {
         0x32 => Event::ReviewTimelineFwd,
         0x33 => Event::Func,
         0x34 => Event::ToucheOccurred,
+        0x35 => Event::Rearm,
 
         _ => return Err(DecodeError::InvalidEventId),
     };
@@ -173,6 +182,7 @@ fn encode_event_id(event: &Event) -> u8 {
         Event::ReviewTimelineFwd => 0x32,
         Event::Func => 0x33,
         Event::ToucheOccurred => 0x34,
+        Event::Rearm => 0x35,
     }
 }
 
@@ -294,6 +304,7 @@ mod tests {
             Event::ReviewTimelineFwd,
             Event::Func,
             Event::ToucheOccurred,
+            Event::Rearm,
         ];
         for event in events {
             let data = encode_event_data(&event, 0);

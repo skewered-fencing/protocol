@@ -364,6 +364,7 @@ class TestEvent:
             Event.review_timeline_fwd(),
             Event.func(),
             Event.touche_occurred(),
+            Event.rearm(),
         ]
         for event in events:
             data = encode_event_data(event)

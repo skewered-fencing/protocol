@@ -50,6 +50,7 @@ _EVENT_ID_TO_KIND: dict[int, str] = {
     0x32: "review_timeline_fwd",
     0x33: "func",
     0x34: "touche_occurred",
+    0x35: "rearm",
 }
 
 _KIND_TO_EVENT_ID: dict[str, int] = {v: k for k, v in _EVENT_ID_TO_KIND.items()}
@@ -62,6 +63,7 @@ _NO_DATA_EVENTS = {
     "enter_menu", "sleep_now", "next_weapon", "clear_scores", "cycle_priority",
     "clock_reset", "clock_enter_time", "clock_start_stop", "clock_start_break",
     "review_timeline_back", "undo", "review_timeline_fwd", "func", "touche_occurred",
+    "rearm",
 }
 
 
